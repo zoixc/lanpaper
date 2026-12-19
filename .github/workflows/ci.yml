@@ -124,11 +124,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@0153b5d43725e5e6f8b1b1d56c668f427e86b82f  # v6.1.1
-      - uses: actions/setup-go@69805a13825e4f48b34b3d2660f0b6a1021d7a1e  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          go-version-file: go.mod
-          cache: false
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+        with:
+          go-version: stable
 
       # One 30-second run per Fuzz target, discovered from the sources. The
       # discovery fails the job when no target exists, so deleting the last
