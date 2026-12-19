@@ -1,7 +1,7 @@
 {
   "port": "8080",
   "adminUser": "admin",
-  "adminPass": "",
+  "adminPasswordHash": "",
   "maxUploadMB": 200,
   "maxImages": 20,
   "maxConcurrentUploads": 2,
@@ -25,6 +25,7 @@
   "playlistMax": 8,
   "allowEmbed": false,
   "corsOrigins": [],
+  "allowedHosts": [],
   "tlsCertFile": "",
   "tlsKeyFile": "",
   "proxyType": "http",
@@ -32,6 +33,5 @@
   "proxyPort": "",
   "proxyUsername": "",
   "proxyPassword": "",
-  "insecureSkipVerify": false,
   "trustedProxy": ""
 }

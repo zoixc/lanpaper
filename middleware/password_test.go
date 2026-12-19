@@ -28,20 +28,15 @@ func TestArgon2PasswordHash(t *testing.T) {
 	}
 }
 
-func TestPasswordHashTakesPrecedenceOverPlaintext(t *testing.T) {
-	hash, err := GeneratePasswordHash("new password")
-	if err != nil {
-		t.Fatal(err)
-	}
+// The plaintext ADMIN_PASS fallback is gone: the Argon2id hash is the only
+// administrator credential, so an unconfigured (empty) hash must simply fail
+// closed instead of comparing against anything else.
+func TestUnconfiguredHashRejectsEveryPassword(t *testing.T) {
 	old := config.Current
 	t.Cleanup(func() { config.Current = old })
-	config.Current.AdminPass = "old password"
-	config.Current.AdminPasswordHash = hash
-	if !configuredPasswordOK("new password") {
-		t.Fatal("hashed password rejected")
-	}
-	if configuredPasswordOK("old password") {
-		t.Fatal("plaintext fallback bypassed configured hash")
+	config.Current.AdminPasswordHash = ""
+	if configuredPasswordOK("") || configuredPasswordOK("anything") {
+		t.Fatal("empty hash must not verify any password")
 	}
 }
 

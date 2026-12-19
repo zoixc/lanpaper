@@ -66,8 +66,8 @@ func main() {
 
 	if config.Current.DisableAuth {
 		log.Println("Warning: admin authentication explicitly disabled — protect /admin and /api/* at the reverse proxy.")
-	} else if config.Current.AdminUser == "" || (config.Current.AdminPasswordHash == "" && config.Current.AdminPass == "") {
-		log.Println("Warning: admin credentials missing; admin endpoints will return 503. Set ADMIN_USER and ADMIN_PASSWORD_HASH (or migration-only ADMIN_PASS) or explicitly set DISABLE_AUTH=true behind an auth proxy.")
+	} else if config.Current.AdminUser == "" || config.Current.AdminPasswordHash == "" {
+		log.Println("Warning: admin credentials missing; admin endpoints will return 503. Set ADMIN_USER and ADMIN_PASSWORD_HASH or explicitly set DISABLE_AUTH=true behind an auth proxy.")
 	}
 
 	handlers.InitUploadSemaphore(config.Current.MaxConcurrentUploads)
@@ -222,6 +222,7 @@ func (a *App) mux() *http.ServeMux {
 	mux.HandleFunc("/admin", middleware.WithSecurity(middleware.AdminPage(serveAdminPage, serveLoginPage)))
 	mux.HandleFunc("/api/session", middleware.WithSecurity(middleware.HandleSession))
 	mux.HandleFunc("/api/sessions", middleware.WithSecurity(middleware.MaybeBasicAuth(middleware.HandleSessions)))
+	mux.HandleFunc("/api/totp", middleware.WithSecurity(middleware.MaybeBasicAuth(middleware.HandleTOTP)))
 	mux.HandleFunc("/api/wallpapers", middleware.WithSecurity(middleware.MaybeBasicAuth(handlers.Wallpapers)))
 	mux.HandleFunc("/api/import/links", middleware.WithSecurity(middleware.MaybeBasicAuth(handlers.BulkImportLinks)))
 	mux.HandleFunc("/api/compression-config", middleware.WithSecurity(middleware.MaybeBasicAuth(handlers.GetCompressionConfig(Version))))

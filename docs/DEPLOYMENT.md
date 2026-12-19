@@ -49,8 +49,9 @@ PUBLISH_KEYS="$(openssl rand -hex 24)"      # only if automation publishes
 Notes that matter in production:
 
 - **Secrets come from a secret manager or a mode-0600 environment file**, never
-  from source control or `config.json`. Prefer `ADMIN_PASSWORD_HASH`; deprecated
-  plaintext `ADMIN_PASS` exists only for migration. `PUBLISH_KEYS` is also not
+  from source control or `config.json`. `ADMIN_PASSWORD_HASH` is the only
+  administrator credential format — the plaintext `ADMIN_PASS`/`adminPass`
+  migration inputs have been removed. `PUBLISH_KEYS` is also not
   serialized. TLS *paths* may live in `config.json`, but key material must not.
 - `DISABLE_AUTH=true` only makes sense behind a proxy that authenticates every
   request. With it enabled, `auth`-level links are refused (403) rather than
@@ -164,6 +165,15 @@ Point your log collector at the container/journal output. Lines worth an alert:
   rewrites `Host` / is missing from `TRUSTED_PROXY`. The line prints
   `RemoteAddr` and both host names, so the value to trust can be copied
   straight out of it.
+- `Security: rejected request for unknown host …` — DNS rebinding attempt, or a
+  proxy that rewrites `Host` while `ALLOWED_HOSTS` is set. Add the name the
+  browser actually uses to the list (the line prints both host names and the
+  peer address).
+- Structured audit events (`link_deleted`, `link_renamed`,
+  `link_access_changed`, `link_token_rotated`, `history_rollback`,
+  `totp_enabled`, `totp_disabled`) — administrative changes worth watching on
+  an internet-exposed deployment; `auth_failure` / `auth_lockout` with
+  `stage=totp` mean two-factor codes are being guessed.
 - `Panic serving …` — a bug; the request was answered with 500 and the stack is
   in the same log line. The service keeps running.
 - `Critical: background prune recovered from a panic` — maintenance pass
@@ -242,8 +252,8 @@ response, credential rotation and version rollback.
 ## 7. Pre-launch checklist
 
 - [ ] TLS terminates somewhere, and `TRUSTED_PROXY` matches that hop
-- [ ] `ADMIN_PASSWORD_HASH` contains a generated Argon2id PHC value; credentials are in a secret store, not in git
-- [ ] Deprecated plaintext `ADMIN_PASS`/`adminPass` has been removed after migration
+- [ ] `ADMIN_PASSWORD_HASH` contains a generated Argon2id PHC value; credentials are in a secret store, not in git (plaintext `ADMIN_PASS`/`adminPass` are no longer read at all)
+- [ ] `ALLOWED_HOSTS` names the public hostname when the panel is reachable from the internet (DNS rebinding defence)
 - [ ] `data/` is on a volume that survives container replacement, and is backed up
 - [ ] `MAX_UPLOAD_MB`, `MAX_IMAGES`, `HISTORY_MAX_MB`, `PLAYLIST_MAX` reflect the intended use
 - [ ] `DISABLE_AUTH` is `false` unless the proxy authenticates every request

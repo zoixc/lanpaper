@@ -53,8 +53,12 @@ func setupApp(t *testing.T) *testApp {
 			t.Error(err)
 		}
 	})
+	adminHash, err := middleware.GeneratePasswordHash("strong-test-password")
+	if err != nil {
+		t.Fatal(err)
+	}
 	config.Current = config.Config{
-		AdminUser: "admin", AdminPass: "strong-test-password", MaxUploadMB: 2,
+		AdminUser: "admin", AdminPasswordHash: adminHash, MaxUploadMB: 2,
 		MaxConcurrentUploads: 2, ExternalImageDir: "external/images", MaxWalkDepth: 3,
 		Compression: config.CompressionConfig{Quality: 100, Scale: 100},
 		Rate:        config.RateConfig{PublicPerMin: 10000, UploadPerMin: 10000, Burst: 100},

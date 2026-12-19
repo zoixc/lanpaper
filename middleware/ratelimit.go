@@ -229,6 +229,13 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+// ClientIP exposes the resolved client address for audit events outside this
+// package: the same trusted-proxy and rightmost-X-Forwarded-For rules as the
+// rate limiter, never X-Real-IP.
+func ClientIP(r *http.Request) string {
+	return clientIP(r)
+}
+
 // rateKey identifies a client for rate limiting and brute-force protection.
 // IPv6 clients are grouped by their /64 prefix: a single host usually
 // controls a whole /64 and could otherwise rotate addresses to evade limits.

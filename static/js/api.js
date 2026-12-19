@@ -35,6 +35,15 @@ export async function request(url, options = {}) {
     }
 
     if (response.status === 401) {
+        /* A 401 that carries a machine-readable code is a server answer about
+           the request itself (a wrong two-factor code, for example), not the
+           session ending: the caller must be able to show it instead of the
+           panel reloading into the sign-in form. */
+        const errCode = response.headers.get('x-error-code');
+        if (errCode) {
+            const text = (await response.text().catch(() => '')).trim();
+            throw new ApiError(text || 'Unauthorized', { status: 401, code: errCode });
+        }
         throw new ApiError('Signed out', { kind: 'authentication', code: 'session_expired', status: 401 });
     }
     if (!response.ok) {

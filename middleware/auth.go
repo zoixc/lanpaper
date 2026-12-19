@@ -44,7 +44,7 @@ const AuthRealm = `Basic realm="Admin", charset="UTF-8"`
 // checkAdminCredentials is the only place where admin credentials are
 // verified, for both the admin API and admin-protected public links.
 func checkAdminCredentials(r *http.Request) (authResult, time.Duration) {
-	if config.Current.DisableAuth || config.Current.AdminUser == "" || (config.Current.AdminPasswordHash == "" && config.Current.AdminPass == "") {
+	if config.Current.DisableAuth || config.Current.AdminUser == "" || config.Current.AdminPasswordHash == "" {
 		return authMissing, 0
 	}
 	if HasAdminSession(r) {
@@ -111,7 +111,7 @@ func MaybeBasicAuth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		if config.Current.AdminUser == "" || (config.Current.AdminPasswordHash == "" && config.Current.AdminPass == "") {
+		if config.Current.AdminUser == "" || config.Current.AdminPasswordHash == "" {
 			http.Error(w, "Admin credentials not configured", http.StatusServiceUnavailable)
 			return
 		}

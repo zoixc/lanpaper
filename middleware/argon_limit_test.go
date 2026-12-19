@@ -23,7 +23,6 @@ func withArgonConfig(t *testing.T, password string) {
 	t.Cleanup(func() { config.Current = old })
 	config.Current.AdminUser = "admin"
 	config.Current.AdminPasswordHash = hash
-	config.Current.AdminPass = ""
 	config.Current.DisableAuth = false
 	resetRateCounts()
 	t.Cleanup(resetRateCounts)
@@ -165,13 +164,6 @@ func TestBasicAuthSaturationReturns503(t *testing.T) {
 	h(rec, req)
 	if rec.Code != 503 || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("status %d, Retry-After %q; want 503 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
-	}
-}
-
-func TestDummyHashIsComputedOnceOnDemand(t *testing.T) {
-	first := dummyHash()
-	if first == "" || dummyHash() != first {
-		t.Fatal("dummy hash is empty or unstable")
 	}
 }
 

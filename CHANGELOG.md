@@ -3,6 +3,45 @@
 Notable changes to Lanpaper. Docker images are published as
 `ptabi/lanpaper:<version>` and `ptabi/lanpaper:latest`.
 
+## [Unreleased]
+
+### Added
+
+- **Optional two-factor sign-in (TOTP).** Settings → Account enrols an
+  RFC 6238 code from any authenticator app (six digits, 30-second step,
+  ±1 step window). Enrolment and disabling both require a current code,
+  the secret lives in the mode-0600 database, and the sign-in form asks
+  for the code only after enrolment — wrong codes share the login
+  lockout. HTTP Basic scripts stay single-factor because they cannot
+  enter a code interactively.
+- **`ALLOWED_HOSTS` / `allowedHosts`.** An optional Host allowlist that
+  refuses unknown names with `400` before routing, closing DNS rebinding
+  against `local` links (the trusted proxy's `X-Forwarded-Host` counts).
+  Unset — the default — allows every host, exactly as before.
+- **Audit events** for destructive admin actions: `link_deleted`,
+  `link_renamed`, `link_access_changed`, `link_token_rotated`,
+  `history_rollback`, `totp_enabled`/`totp_disabled` and two-factor
+  `auth_failure`/`auth_lockout`, each carrying the client address from
+  the same trusted-proxy rules as rate limiting.
+- **CI fuzzing.** Every `Fuzz*` target runs for 30 seconds on each push
+  and pull request (a new `fuzz` job; the existing jobs keep their
+  `needs:`).
+
+### Changed
+
+- Session cookies carry the `__Host-` prefix over HTTPS (`Path=/`, no
+  `Domain`, `Secure`), so a sibling service on the same host cannot
+  shadow them. Existing cookies keep working and are replaced at the
+  next sign-in; sign-out clears both names. Plain HTTP is unchanged.
+
+### Removed
+
+- **Plaintext `ADMIN_PASS` / JSON `adminPass`** and the
+  **`INSECURE_SKIP_VERIFY`** alias. Migrate with
+  `printf '%s' 'password' | ./lanpaper hash-password` into
+  `ADMIN_PASSWORD_HASH`, and replace the alias with
+  `REMOTE_INSECURE_SKIP_VERIFY` / `PROXY_INSECURE_SKIP_VERIFY`.
+
 ## [0.21.0] – 2026-10-16
 
 ### Added

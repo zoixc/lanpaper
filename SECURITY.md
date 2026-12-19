@@ -25,12 +25,33 @@ printf '%s' 'a long unique password' | ./lanpaper hash-password
 ```
 
 Store the output in a secret store and quote it so the shell does not expand
-its `$` characters. `ADMIN_PASS` and JSON `adminPass` remain as deprecated
-migration inputs for one compatibility cycle. A configured hash takes
-precedence over plaintext. Changing either active credential invalidates all
-persisted browser sessions after their credential fingerprint has been
-migrated; pre-fingerprint session files are upgraded once without a forced
-logout.
+its `$` characters. The plaintext `ADMIN_PASS`/JSON `adminPass` migration
+inputs have been removed: every deployment must carry a hash. Changing the
+credential invalidates all persisted browser sessions after their credential
+fingerprint has been migrated; pre-fingerprint session files are upgraded
+once without a forced logout.
+
+### Two-factor sign-in (TOTP)
+
+Settings → Account can enrol an optional second factor: an RFC 6238 code
+(six digits, 30-second step, ±1 step drift window) from any authenticator
+app. The shared secret lives in the `meta` table of `data/wallpapers.db` —
+it cannot be stored as a digest, because the server must compute the
+expected code — so the database's owner-only permissions are its protection
+at rest. Enrolment is two steps: `setup` returns the secret and a code the
+user must prove works (`enable` verifies it); a one-shot mistake cannot
+leave the account behind an unusable authenticator. Disabling also requires
+a current code, so a stolen browser session cannot silently remove the
+second factor.
+
+- Wrong or missing codes share the login brute-force budget: 10 per 15
+  minutes per client (IPv6 /64), logged as `auth_failure` with
+  `stage=totp`, with the same `auth_lockout` event at the threshold.
+- The code gates the browser sign-in form only. HTTP Basic scripts remain
+  single-factor: they cannot enter a one-time code interactively.
+- Losing the authenticator: stop the server and remove the two rows —
+  `sqlite3 data/wallpapers.db "DELETE FROM meta WHERE key LIKE 'totp%'"` —
+  then start it again; the password alone signs in as before.
 
 ## AVIF execution boundary
 
@@ -65,7 +86,9 @@ profile.
 ### Admin
 
 The admin panel is protected by a sign-in form that sets an HttpOnly session
-cookie (`SameSite=Lax`, 14 days, `Secure` over HTTPS). HTTP Basic Auth protects
+cookie (`SameSite=Lax`, 14 days, `Secure` over HTTPS; over HTTPS the cookie
+carries the `__Host-` prefix so a sibling service cannot shadow it, while the
+legacy name keeps working until the session is replaced). HTTP Basic Auth protects
 `/api/*`, the private previews and admin-only links for non-browser scripts.
 Requests carrying browser Fetch Metadata never fall back from an expired or
 revoked session to origin-wide cached Basic credentials.
@@ -93,9 +116,9 @@ revoked session to origin-wide cached Basic credentials.
 - **No oracle during the lockout.** Credentials are not evaluated while a
   client is locked out, so even a correct guess is rejected.
 - **Shared counter.** The admin API and admin-protected public links (`token`
-  and `auth` levels) use the same counter, and so do wrong publish keys
-  (`PUBLISH_KEYS`): guessing an API key costs the same budget as guessing a
-  password, per client.
+  and `auth` levels) use the same counter, so do wrong publish keys
+  (`PUBLISH_KEYS`) and wrong or missing two-factor codes: guessing any of
+  them costs the same budget as guessing a password, per client.
 - **What counts as a client.** IPv6 clients are grouped by `/64`. Requests
   without credentials (the browser's first challenge) are not counted.
 - **Behind a proxy**, configure `TRUSTED_PROXY`. Otherwise every visitor shares
@@ -185,6 +208,9 @@ reverse-proxy access logs.
 | Area | Behaviour |
 | --- | --- |
 | Admin CSRF | State-changing browser requests are rejected when fetch metadata says `cross-site` or `same-site`, or when `Origin` (including its port) does not match. Non-browser clients must still authenticate. |
+| Host allowlist (opt-in) | `ALLOWED_HOSTS` names the `Host` values the server answers (plain or `host:port`, plus `X-Forwarded-Host` from a trusted proxy). Anything else is refused with `400` before routing, closing DNS rebinding against `local` links. Unset, the list is empty and every host is accepted — the behaviour of earlier releases. |
+| Two-factor sign-in (opt-in) | See [Two-factor sign-in (TOTP)](#two-factor-sign-in-totp). The browser form asks for a second code only after enrolment; wrong codes share the login lockout and leave `auth_failure`/`auth_lockout` events. HTTP Basic stays single-factor. |
+| Audit events | Structured log events for `link_deleted`, `link_renamed`, `link_access_changed`, `link_token_rotated`, `history_rollback`, `totp_enabled`/`totp_disabled`, `auth_failure` and `auth_lockout`, each with the client address from the same trusted-proxy rules as rate limiting. Events are emitted only after the mutation commits and never carry secrets, tokens or cookie values. |
 | Admin CSP | `default-src 'none'`. Scripts, styles, fonts, media, workers and fetches are same-origin only. Images also allow `data:` and `blob:` for the client-side compressor. `frame-ancestors 'none'`. No inline scripts or styles. |
 | Headers | Everywhere: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. Admin responses also get COOP `same-origin`, COEP `credentialless` and CORP `same-origin`. Public media allows cross-origin embedding and uses a sandboxing CSP. |
 | CORS and embedding (opt-in) | By default public media sends no `Access-Control-Allow-Origin`, so a cross-origin `fetch()` or canvas read fails, and `X-Frame-Options: DENY` plus a `sandbox` CSP keep it unframable. `CORS_ORIGINS` adds `Access-Control-Allow-Origin` for listed origins only (parsed as URLs: `http`/`https`, no path, no credentials, no wildcard subdomains), with `Vary: Origin`, exposed read-only headers, `GET, HEAD, OPTIONS` and a filtered preflight header echo; unlisted origins get nothing and `OPTIONS` keeps answering `405`. `ALLOW_EMBED=true` drops `X-Frame-Options` and the CSP `sandbox` for `/{name}` only — `/admin` and `/api/*` stay unframable, and both flags are logged as warnings at startup. |

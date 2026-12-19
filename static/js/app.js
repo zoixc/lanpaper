@@ -2203,10 +2203,103 @@ import { RENDER_CHUNK, createAppState, normalizeLink, mediaExt, isVideoMedia, ma
         }
     }
 
+    /* Двухфакторный вход (TOTP): статус читается один раз при открытии
+       настроек, включение двухшаговое — секрет показывается только до
+       подтверждения кодом, — а отключение тоже требует код: панель уже
+       открыта, но кража сессии не должна мгновенно снимать второй фактор.
+       request() берётся напрямую, без apiCall: неверный код — локальная
+       ошибка поля, а не повод перезагружать панель в форму входа. */
+    const totpState = { enabled: false, action: null };
+
+    async function loadTOTPStatus(node) {
+        const status = $('#totpStatus', node);
+        if (!status) return;
+        try {
+            const data = await request('/api/totp');
+            setTOTPStatus(node, !!(data && data.enabled));
+        } catch (_) {
+            status.textContent = t('totp_load_error');
+        }
+    }
+
+    function setTOTPStatus(node, enabled) {
+        totpState.enabled = enabled;
+        totpState.action = null;
+        $('#totpStatus', node).textContent = enabled ? t('totp_on') : t('totp_off');
+        $('#totpToggleLabel', node).textContent = enabled ? t('totp_disable') : t('totp_enable');
+        $('#totpToggleBtn', node).hidden = false;
+        $('#totpEnroll', node).hidden = true;
+        $('#totpConfirmBtn', node).hidden = true;
+        $('#totpError', node).hidden = true;
+        $('#totpCode', node).value = '';
+    }
+
+    function wireTOTP(node) {
+        const toggle = $('#totpToggleBtn', node);
+        const confirmBtn = $('#totpConfirmBtn', node);
+        const enroll = $('#totpEnroll', node);
+        const error = $('#totpError', node);
+        if (!toggle || !confirmBtn || !enroll || !error) return;
+        toggle.addEventListener('click', async function () {
+            error.hidden = true;
+            if (!totpState.enabled) {
+                toggle.disabled = true;
+                try {
+                    const data = await request('/api/totp', { method: 'POST', body: { action: 'setup' } });
+                    $('#totpSecret', node).value = (data && data.secret) || '';
+                    $('#totpSecretRow', node).hidden = false;
+                    totpState.action = 'enable';
+                    enroll.hidden = false;
+                    confirmBtn.hidden = false;
+                    $('#totpCode', node).focus();
+                } catch (err) {
+                    toast(translateServerError(err), { type: 'error' });
+                } finally {
+                    toggle.disabled = false;
+                }
+            } else {
+                /* Отключение: код нужен, секрет — нет. */
+                $('#totpSecretRow', node).hidden = true;
+                totpState.action = 'disable';
+                enroll.hidden = false;
+                confirmBtn.hidden = false;
+                $('#totpCode', node).focus();
+            }
+        });
+        confirmBtn.addEventListener('click', async function () {
+            const code = $('#totpCode', node).value.trim();
+            if (!code) {
+                error.textContent = t('totp_wrong');
+                error.hidden = false;
+                return;
+            }
+            confirmBtn.disabled = true;
+            try {
+                await request('/api/totp', { method: 'POST', body: { action: totpState.action, code: code } });
+                const enabled = totpState.action === 'enable';
+                setTOTPStatus(node, enabled);
+                toast(enabled ? t('totp_enabled_msg') : t('totp_disabled_msg'), { type: 'success' });
+            } catch (err) {
+                if (err && err.code === 'totp_invalid') {
+                    error.textContent = t('totp_wrong');
+                    error.hidden = false;
+                    $('#totpCode', node).value = '';
+                    $('#totpCode', node).focus();
+                } else {
+                    toast(translateServerError(err), { type: 'error' });
+                }
+            } finally {
+                confirmBtn.disabled = false;
+            }
+        });
+    }
+
     function openSettings() {
         const node = $('#tplSettings').content.firstElementChild.cloneNode(true);
         $$('[data-close]', node).forEach(b => b.addEventListener('click', () => closeOverlay()));
         loadSessionSummary(node);
+        loadTOTPStatus(node);
+        wireTOTP(node);
 
         /* Тема */
         $$('[data-theme-opt]', node).forEach(function (input) {

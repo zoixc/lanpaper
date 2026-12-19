@@ -36,9 +36,10 @@ var corsPtr atomic.Pointer[corsSet]
 const maxCORSOrigins = 64
 
 // RefreshDerived re-parses the list-valued settings (publish keys, CORS
-// origins) into the lock-free snapshots used on the request path. Load calls it
-// through validate(); tests call it after changing Current.
+// origins, allowed hosts) into the lock-free snapshots used on the request
+// path. Load calls it through validate(); tests call it after changing Current.
 func RefreshDerived() {
+	refreshHosts()
 	keys := &publishKeySet{}
 	seen := make(map[string]bool, len(Current.PublishKeys))
 	for _, raw := range Current.PublishKeys {
