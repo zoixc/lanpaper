@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"lanpaper/config"
+	appmetrics "lanpaper/internal/metrics"
 )
 
 // staticSecurityHeaders are headers that don't change per-request.
@@ -283,6 +284,7 @@ func hostAllowed(r *http.Request) bool {
 // The log line carries the same values as a CSRF rejection, because the usual
 // cause is the same: a reverse proxy whose Host rewriting needs attention.
 func rejectUnknownHost(w http.ResponseWriter, r *http.Request) {
+	appmetrics.UnknownHostRejection()
 	log.Printf("Security: rejected request for unknown host %q (X-Forwarded-Host=%q trustPeer=%v RemoteAddr=%s): add the name to ALLOWED_HOSTS (comma-separated hosts or host:port entries)",
 		r.Host, r.Header.Get("X-Forwarded-Host"), config.IsTrustedProxy(r.RemoteAddr), r.RemoteAddr)
 	http.Error(w, "Unknown host", http.StatusBadRequest)

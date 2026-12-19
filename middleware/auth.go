@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"lanpaper/config"
+	appmetrics "lanpaper/internal/metrics"
 	"lanpaper/internal/observability"
 )
 
@@ -95,7 +96,9 @@ func verifyAdminPassword(user, pass, key string) (authResult, time.Duration) {
 		}
 		return authOK, 0
 	}
+	appmetrics.AuthFailure("password")
 	if n := recordEvent("authfail", key, authFailWindow); n >= authMaxFailures {
+		appmetrics.AuthLockout()
 		observability.Event(slog.LevelWarn, "auth_lockout", "client locked out after failed login attempts", "client", key, "failures", n)
 	} else {
 		observability.Event(slog.LevelWarn, "auth_failure", "administrator authentication failed", "client", key)

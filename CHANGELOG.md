@@ -23,9 +23,27 @@ Notable changes to Lanpaper. Docker images are published as
   `history_rollback`, `totp_enabled`/`totp_disabled` and two-factor
   `auth_failure`/`auth_lockout`, each carrying the client address from
   the same trusted-proxy rules as rate limiting.
+- **`lanpaper backup`** snapshots the metadata database while the server
+  runs: SQLite `VACUUM INTO` into one self-contained file at a single
+  commit, written mode `0600`, destination must not exist. Covers
+  `data/wallpapers.db` only; pair it with a copy of the media tree (the
+  disaster-recovery runbook shows both procedures).
+- **Metric counters for alerting:** `lanpaper_auth_failures_total` by
+  fixed stage (`password`/`totp`/`publish`/`other` — caller input can
+  never become a label), `lanpaper_auth_lockouts_total` and
+  `lanpaper_unknown_host_rejections_total`, so the documented log alerts
+  can also come from Prometheus.
 - **CI fuzzing.** Every `Fuzz*` target runs for 30 seconds on each push
   and pull request (a new `fuzz` job; the existing jobs keep their
-  `needs:`).
+  `needs:`). The fuzz job shares the pinned action SHAs of the other
+  jobs, `govulncheck` is current at v1.11.0 (not a Dependabot-managed
+  action), and Dependabot now watches the Playwright stack in
+  `tests/e2e` as well.
+- **E2E coverage for the second factor.** A browser test enrols TOTP
+  through the settings UI, mints the RFC 6238 codes itself from the
+  shown secret, verifies the sign-in gate (code required, wrong code
+  rejected, current code accepted) and disables the factor again — with
+  a safety net that restores the shared server for the other specs.
 
 ### Changed
 

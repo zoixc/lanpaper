@@ -366,6 +366,14 @@ func (s *SQLiteWallpaperStore) IntegrityCheck(ctx context.Context) error {
 }
 
 func (s *SQLiteWallpaperStore) Backup(ctx context.Context, destination string) error {
+	return VacuumInto(ctx, s.db, destination)
+}
+
+// VacuumInto writes a consistent snapshot of db into destination with SQLite's
+// VACUUM INTO. The destination must not exist yet; the result is a
+// self-contained database file with no WAL sidecars, safe to copy away while
+// the source keeps serving writes.
+func VacuumInto(ctx context.Context, db *sql.DB, destination string) error {
 	if strings.TrimSpace(destination) == "" {
 		return errors.New("backup destination is empty")
 	}
@@ -373,8 +381,21 @@ func (s *SQLiteWallpaperStore) Backup(ctx context.Context, destination string) e
 		return err
 	}
 	quoted := strings.ReplaceAll(destination, "'", "''")
-	_, err := s.db.ExecContext(ctx, `VACUUM INTO '`+quoted+`'`)
+	_, err := db.ExecContext(ctx, `VACUUM INTO '`+quoted+`'`)
 	return err
+}
+
+// OpenSQLiteConnection opens an existing database file without running the
+// schema statements, so a read-oriented CLI tool (backup) cannot race a
+// running server's initialization. The caller closes the handle.
+func OpenSQLiteConnection(path string) (*sql.DB, error) {
+	dsn := "file:" + filepath.ToSlash(path) + "?_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
 }
 
 var _ WallpaperStore = (*SQLiteWallpaperStore)(nil)

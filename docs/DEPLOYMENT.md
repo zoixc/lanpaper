@@ -184,7 +184,11 @@ Point your log collector at the container/journal output. Lines worth an alert:
 - `Warning: …` at startup — a configuration value was ignored or clamped.
 
 `METRICS_ENABLED=true` enables the administrator-authenticated `/metrics`
-endpoint for process-level counters and fixed latency buckets. It is disabled
+endpoint for process-level counters and fixed latency buckets, plus the
+log signals from this section as counters — failed credentials by fixed
+stage (`password`/`totp`/`publish`/`other`), lockouts and host-allowlist
+rejections — so the alerts above can come from Prometheus instead of log
+parsing. It is disabled
 by default; never exempt it from authentication at a reverse proxy. Per-link
 counters remain available through the authenticated API, not metric labels.
 
@@ -244,6 +248,12 @@ volume snapshot when downtime is unacceptable. A plain tar of a changing live
 volume is not guaranteed to keep metadata, media and SQLite sidecars from the
 same point in time. Keep encrypted backups outside the container's writable
 layer and perform a quarterly restore drill.
+
+The metadata database alone can be snapshotted without stopping the server:
+`lanpaper backup -root DIR DESTINATION` runs SQLite's `VACUUM INTO` into one
+self-contained file at a single commit (mode `0600`, destination must not
+exist). It covers `data/wallpapers.db` only — pair it with a copy of the
+media tree, or keep the stopped procedure above for the complete state.
 
 The step-by-step [disaster-recovery runbook](DISASTER_RECOVERY.md) covers backup
 scope and checksums, staged restore and audit, corruption/repair, disk-full

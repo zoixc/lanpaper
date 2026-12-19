@@ -441,7 +441,8 @@ backups, and a pre-launch checklist.
 
 The short version: terminate TLS at a reverse proxy and set `TRUSTED_PROXY` to
 the address it reaches Lanpaper from (a list, if there is more than one hop),
-keep `data/` on a volume that is actually backed up, use a long
+keep `data/` on a volume that is actually backed up (`lanpaper backup`
+snapshots the database online without stopping the server), use a long
 random admin password, set `HISTORY_MAX_MB` to what the volume can spare, and
 read every `Warning:` the process prints at startup.
 

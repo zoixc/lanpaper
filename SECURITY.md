@@ -12,8 +12,11 @@ capacity, what to alert on) live in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 `/metrics` is disabled unless `METRICS_ENABLED=true` and uses the same
 administrator authentication policy as other machine endpoints. Metrics use
-only fixed status classes and latency buckets: URLs, link names, client
-addresses, tokens, cookies and credentials are never labels.
+only fixed status classes, latency buckets and closed-set counters (failed
+credentials by stage `password`/`totp`/`publish`/`other`, lockouts, host-allowlist
+rejections): URLs, link names, client
+addresses, tokens, cookies and credentials are never labels, and caller
+input can never become one — an unknown stage folds into `other`.
 
 ## Administrator credential storage
 
@@ -253,6 +256,9 @@ reverse-proxy access logs.
    session digests. The metadata store is meant for one server process that owns
    its data directory: the server takes `data/.lanpaper.lock` and refuses to
    start while another process holds it, so replicas cannot share the directory.
+   `lanpaper backup -root DIR DEST` snapshots the database online (mode
+   `0600`); the media tree still needs its own copy — see the
+   [disaster-recovery runbook](docs/DISASTER_RECOVERY.md).
 5. **Set limits for your deployment.** The rate limiters and the login lockout
    live in memory and reset on restart. They are not a distributed DoS
    defence. `MAX_UPLOAD_MB` can go up to 512 MiB, and decoding needs more RAM

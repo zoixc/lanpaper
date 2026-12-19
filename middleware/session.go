@@ -611,7 +611,9 @@ func handleSessionLogin(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if !VerifyTOTPCode(secret, code, time.Now()) {
+				appmetrics.AuthFailure("totp")
 				if n := recordEvent("authfail", key, authFailWindow); n >= authMaxFailures {
+					appmetrics.AuthLockout()
 					observability.Event(slog.LevelWarn, "auth_lockout", "client locked out after failed login attempts", "client", key, "failures", n)
 				} else {
 					observability.Event(slog.LevelWarn, "auth_failure", "two-factor code rejected", "client", key, "stage", "totp")
