@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"lanpaper/config"
+	appmetrics "lanpaper/internal/metrics"
 	"lanpaper/internal/observability"
 )
 
@@ -44,7 +45,7 @@ const AuthRealm = `Basic realm="Admin", charset="UTF-8"`
 // checkAdminCredentials is the only place where admin credentials are
 // verified, for both the admin API and admin-protected public links.
 func checkAdminCredentials(r *http.Request) (authResult, time.Duration) {
-	if config.Current.DisableAuth || config.Current.AdminUser == "" || (config.Current.AdminPasswordHash == "" && config.Current.AdminPass == "") {
+	if config.Current.DisableAuth || config.Current.AdminUser == "" || config.Current.AdminPasswordHash == "" {
 		return authMissing, 0
 	}
 	if HasAdminSession(r) {
@@ -95,7 +96,9 @@ func verifyAdminPassword(user, pass, key string) (authResult, time.Duration) {
 		}
 		return authOK, 0
 	}
+	appmetrics.AuthFailure("password")
 	if n := recordEvent("authfail", key, authFailWindow); n >= authMaxFailures {
+		appmetrics.AuthLockout()
 		observability.Event(slog.LevelWarn, "auth_lockout", "client locked out after failed login attempts", "client", key, "failures", n)
 	} else {
 		observability.Event(slog.LevelWarn, "auth_failure", "administrator authentication failed", "client", key)
@@ -111,7 +114,7 @@ func MaybeBasicAuth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		if config.Current.AdminUser == "" || (config.Current.AdminPasswordHash == "" && config.Current.AdminPass == "") {
+		if config.Current.AdminUser == "" || config.Current.AdminPasswordHash == "" {
 			http.Error(w, "Admin credentials not configured", http.StatusServiceUnavailable)
 			return
 		}

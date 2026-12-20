@@ -32,6 +32,14 @@
         <span data-i18n="password">Password</span>
         <input name="password" type="password" autocomplete="current-password" required>
       </label>
+      <!-- Shown only when the server answers totp_required: the second
+           factor is optional, so the field stays out of the way until the
+           administrator has actually enrolled it. -->
+      <label class="login-card__field" id="totpField" hidden>
+        <span data-i18n="code">Authentication code</span>
+        <input name="totp" type="text" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="8" autocapitalize="off" spellcheck="false">
+      </label>
       <p id="loginError" class="login-card__error" role="alert" hidden></p>
       <button id="loginSubmit" class="login-card__submit" type="submit" data-i18n="signIn">Sign in</button>
     </form>

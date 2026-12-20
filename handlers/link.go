@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"lanpaper/config"
+	"lanpaper/internal/observability"
+	"lanpaper/middleware"
 	"lanpaper/storage"
 )
 
@@ -139,6 +142,10 @@ func Link(w http.ResponseWriter, r *http.Request) {
 				writeStoreError(w, err)
 				return
 			}
+			// Audit trail: a rename moves the bytes on disk and every saved
+			// URL with them, so it must be answerable later.
+			observability.Event(slog.LevelInfo, "link_renamed", "link renamed",
+				"link", name, "new_name", *req.NewLinkName, "client", middleware.ClientIP(r))
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(toResponse(wp))
 			return
@@ -182,6 +189,10 @@ func Link(w http.ResponseWriter, r *http.Request) {
 		unlock := storage.LockLinks(name)
 		defer unlock()
 		var removedItem storage.PlaylistItem
+		// Filled by the mutation below and reported only after the commit
+		// succeeds, so a rejected PATCH never leaves an audit event behind.
+		var auditFrom, auditTo string
+		var auditTokenRotated bool
 		wp, err := storage.Global.Update(name, func(wp *storage.Wallpaper) error {
 			if req.Category != nil {
 				wp.Category = *req.Category
@@ -192,8 +203,10 @@ func Link(w http.ResponseWriter, r *http.Request) {
 			if req.AccessLevel != nil {
 				newLevel := storage.NormalizeAccessLevel(*req.AccessLevel)
 				oldLevel := storage.NormalizeAccessLevel(wp.AccessLevel)
+				auditFrom, auditTo = oldLevel, newLevel
 				if newLevel == config.AccessToken && (oldLevel != config.AccessToken || wp.AccessToken == "" || req.RotateToken) {
 					wp.AccessToken = generateAccessToken()
+					auditTokenRotated = true
 				} else if newLevel != config.AccessToken {
 					wp.AccessToken = ""
 				}
@@ -203,6 +216,7 @@ func Link(w http.ResponseWriter, r *http.Request) {
 					return errNotTokenLink
 				}
 				wp.AccessToken = generateAccessToken()
+				auditTokenRotated = true
 			}
 			if req.Rotate != nil {
 				// Merge into the stored settings: a PATCH that only toggles
@@ -243,6 +257,14 @@ func Link(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
+		if auditFrom != auditTo {
+			observability.Event(slog.LevelInfo, "link_access_changed", "link access level changed",
+				"link", name, "from", auditFrom, "to", auditTo, "client", middleware.ClientIP(r))
+		}
+		if auditTokenRotated {
+			observability.Event(slog.LevelInfo, "link_token_rotated", "link access token rotated",
+				"link", name, "client", middleware.ClientIP(r))
+		}
 		// The item file is removed only after the metadata commit, so a failed
 		// save can never leave a listed item without its bytes.
 		if removedItem.ID > 0 {
@@ -280,6 +302,8 @@ func Link(w http.ResponseWriter, r *http.Request) {
 		// link and must not outlive it.
 		storage.RemoveLinkExtraDirs(name)
 		storage.ForgetStats(name)
+		observability.Event(slog.LevelInfo, "link_deleted", "link deleted",
+			"link", name, "client", middleware.ClientIP(r))
 		w.WriteHeader(http.StatusNoContent)
 
 	default:

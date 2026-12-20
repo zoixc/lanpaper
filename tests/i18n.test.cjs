@@ -38,7 +38,10 @@ const NOT_TRANSLATION_KEYS = new Set([
   // Sort state values (see SORT_KEYS/SORTS in app.js). They are stored in the
   // preferences and travel in the API query; the visible label comes from
   // SORT_LABELS, where date_desc maps to 'date_new'.
-  'date_asc', 'date_desc'
+  'date_asc', 'date_desc',
+  // Machine code from the server's X-Error-Code header on a rejected
+  // two-factor code; compared verbatim, never shown as text.
+  'totp_invalid'
 ]);
 
 function referencedKeys() {

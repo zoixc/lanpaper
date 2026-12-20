@@ -69,7 +69,6 @@ func TestValidateMaxUploadMB(t *testing.T) {
 				MaxUploadMB:          tt.maxUploadMB,
 				MaxConcurrentUploads: 3,
 				AdminUser:            "admin",
-				AdminPass:            "pass",
 				Rate: RateConfig{
 					PublicPerMin: 50,
 					UploadPerMin: 20,
@@ -105,7 +104,6 @@ func TestValidateMaxConcurrentUploads(t *testing.T) {
 				MaxUploadMB:          10,
 				MaxConcurrentUploads: tt.maxConcurrent,
 				AdminUser:            "admin",
-				AdminPass:            "pass",
 				Rate: RateConfig{
 					PublicPerMin: 50,
 					UploadPerMin: 20,
@@ -156,7 +154,6 @@ func TestValidateRateLimits(t *testing.T) {
 				MaxUploadMB:          10,
 				MaxConcurrentUploads: 3,
 				AdminUser:            "admin",
-				AdminPass:            "pass",
 				Rate:                 tt.rate,
 			}
 			validate()
@@ -196,7 +193,6 @@ func TestValidateProxyConfig(t *testing.T) {
 				MaxUploadMB:          10,
 				MaxConcurrentUploads: 3,
 				AdminUser:            "admin",
-				AdminPass:            "pass",
 				Rate: RateConfig{
 					PublicPerMin: 50,
 					UploadPerMin: 20,
@@ -220,11 +216,11 @@ func TestAuthRequiresExplicitDisable(t *testing.T) {
 	tests := []struct {
 		name            string
 		adminUser       string
-		adminPass       string
+		adminHash       string
 		explicitDisable bool
 	}{
-		{"both provided - auth enabled", "admin", "password123", false},
-		{"no username - still enabled", "", "password123", false},
+		{"both provided - auth enabled", "admin", "phc-test", false},
+		{"no username - still enabled", "", "phc-test", false},
 		{"no password - still enabled", "admin", "", false},
 		{"both empty - still enabled", "", "", false},
 		{"explicitly disabled", "", "", true},
@@ -235,7 +231,7 @@ func TestAuthRequiresExplicitDisable(t *testing.T) {
 			Current = Config{
 				Port:                 "8080",
 				AdminUser:            tt.adminUser,
-				AdminPass:            tt.adminPass,
+				AdminPasswordHash:    tt.adminHash,
 				MaxUploadMB:          10,
 				MaxConcurrentUploads: 3,
 				DisableAuth:          tt.explicitDisable,
@@ -341,7 +337,6 @@ func TestTrustedProxyList(t *testing.T) {
 				MaxUploadMB:          10,
 				MaxConcurrentUploads: 3,
 				AdminUser:            "admin",
-				AdminPass:            "pass",
 				Rate:                 RateConfig{PublicPerMin: 50, UploadPerMin: 20, Burst: 10},
 				TrustedProxy:         tt.configured,
 			}

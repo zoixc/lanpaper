@@ -1,16 +1,23 @@
 # Lanpaper HTTP API
 
 All endpoints are served by the single Lanpaper process (default port `8080`).
-Examples use `curl` and assume `ADMIN_PASS` is set in the shell.
+Examples use `curl` and assume the admin password is set in the shell
+(for example as `$ADMIN_PASSWORD`).
 
 ## Conventions
 
 - **Authentication.** Admin API endpoints (`/api/*`) accept the session cookie
   from `POST /api/session`; non-browser clients may instead send HTTP Basic
-  Auth with `ADMIN_USER` / `ADMIN_PASS`. Requests with browser Fetch Metadata
+  Auth with the administrator username and password. Requests with browser
+  Fetch Metadata
   never fall back to Basic. The `/admin` browser page accepts the cookie only.
   `POST /api/session` takes `{"username":"…","password":"…"}` and returns
-  `204` with the cookie. `DELETE /api/session` signs out the current browser;
+  `204` with the cookie. When two-factor protection is enrolled
+  (Settings → Account, or `POST /api/totp` below), the same request must also
+  carry `{"totp":"123456"}`: a missing code answers `401` with
+  `X-Error-Code: totp_required`, a wrong one with `totp_invalid`, and both
+  share the login lockout. HTTP Basic requests are never prompted for a code —
+  scripts stay single-factor. `DELETE /api/session` signs out the current browser;
   authenticated `GET /api/sessions` lists non-secret lifecycle metadata and
   `DELETE /api/sessions` signs out every browser session. Sessions are kept in
   the `sessions` table of `data/wallpapers.db`, so they survive a restart. Wrong passwords return `401` and share the Basic Auth
@@ -162,7 +169,7 @@ first), then links with media (newest first), then empty links.
   An invalid page number returns `400`.
 
 ```sh
-curl -u admin:"$ADMIN_PASS" 'http://localhost:8080/api/wallpapers?page=1&page_size=50'
+curl -u admin:"$ADMIN_PASSWORD" 'http://localhost:8080/api/wallpapers?page=1&page_size=50'
 ```
 
 ### `POST /api/link`
@@ -170,7 +177,7 @@ curl -u admin:"$ADMIN_PASS" 'http://localhost:8080/api/wallpapers?page=1&page_si
 Creates an empty link.
 
 ```sh
-curl -u admin:"$ADMIN_PASS" -H 'Content-Type: application/json' \
+curl -u admin:"$ADMIN_PASSWORD" -H 'Content-Type: application/json' \
   -d '{"linkName":"bedroom","accessLevel":"public"}' http://localhost:8080/api/link
 ```
 
@@ -204,11 +211,11 @@ Changes one link. The body contains any of these fields:
   and rolls the move back if the metadata save fails.
 
 ```sh
-curl -u admin:"$ADMIN_PASS" -X PATCH -H 'Content-Type: application/json' \
+curl -u admin:"$ADMIN_PASSWORD" -X PATCH -H 'Content-Type: application/json' \
   -d '{"accessLevel":"token"}' http://localhost:8080/api/link/bedroom
-curl -u admin:"$ADMIN_PASS" -X PATCH -H 'Content-Type: application/json' \
+curl -u admin:"$ADMIN_PASSWORD" -X PATCH -H 'Content-Type: application/json' \
   -d '{"rotate":{"enabled":true,"interval":300,"order":"random"}}' http://localhost:8080/api/link/bedroom
-curl -u admin:"$ADMIN_PASS" -X PATCH -H 'Content-Type: application/json' \
+curl -u admin:"$ADMIN_PASSWORD" -X PATCH -H 'Content-Type: application/json' \
   -d '{"removeItem":2}' http://localhost:8080/api/link/bedroom
 ```
 
@@ -250,7 +257,7 @@ Lists what the URL serves and what can be restored.
 - Errors: `404` if the link doesn't exist, `405` for any method but `GET`.
 
 ```sh
-curl -u admin:"$ADMIN_PASS" http://localhost:8080/api/link/bedroom/history
+curl -u admin:"$ADMIN_PASSWORD" http://localhost:8080/api/link/bedroom/history
 ```
 
 ### `POST /api/link/{name}/rollback`
@@ -270,7 +277,7 @@ Restores an archived version as the file the URL serves.
 | `404` | The link doesn't exist, the version isn't archived, or its file is gone. |
 
 ```sh
-curl -u admin:"$ADMIN_PASS" -X POST -H 'Content-Type: application/json' \
+curl -u admin:"$ADMIN_PASSWORD" -X POST -H 'Content-Type: application/json' \
   -d '{"version":2}' http://localhost:8080/api/link/bedroom/rollback
 ```
 
@@ -283,7 +290,7 @@ Drops one archived version and deletes its file immediately.
   archived. Removing the last version also removes `data/history/{name}/`.
 
 ```sh
-curl -u admin:"$ADMIN_PASS" -X DELETE http://localhost:8080/api/link/bedroom/history/3
+curl -u admin:"$ADMIN_PASSWORD" -X DELETE http://localhost:8080/api/link/bedroom/history/3
 ```
 
 ### `POST /api/upload`
@@ -321,8 +328,8 @@ The request is `multipart/form-data` with these fields:
   `Authorization: Bearer`) when `PUBLISH_KEYS` is set.
 
 ```sh
-curl -u admin:"$ADMIN_PASS" -F linkName=bedroom -F file=@photo.jpg http://localhost:8080/api/upload
-curl -u admin:"$ADMIN_PASS" -F linkName=bedroom -F url=https://example.com/photo.jpg http://localhost:8080/api/upload
+curl -u admin:"$ADMIN_PASSWORD" -F linkName=bedroom -F file=@photo.jpg http://localhost:8080/api/upload
+curl -u admin:"$ADMIN_PASSWORD" -F linkName=bedroom -F url=https://example.com/photo.jpg http://localhost:8080/api/upload
 curl -H "X-Api-Key: $PUBLISH_KEY" -F linkName=frame -F autoCreate=1 -F file=@photo.jpg http://localhost:8080/api/upload
 curl -H "X-Api-Key: $PUBLISH_KEY" -F linkName=frame -F mode=append -F file=@second.jpg http://localhost:8080/api/upload
 ```
@@ -511,6 +518,8 @@ path at the reverse proxy.
 | `DELETE /api/session` | Durably revoke the session in the request cookie; idempotent. |
 | `GET /api/sessions` | List opaque ID, creation, expiry and current marker for active browser sessions; never tokens, digests, IPs or user agents. |
 | `DELETE /api/sessions` | Authenticated operation that durably revokes every browser session. |
+| `GET /api/totp` | Two-factor state for the account settings: `{"enabled":true|false}`. |
+| `POST /api/totp` | Enrolment actions: `{"action":"setup"}` returns a fresh secret (or `409` when already enabled), `{"action":"enable","code":"…"}` activates it, `{"action:disable","code":"…"}` turns it off. Requires admin auth; wrong codes share the login lockout. |
 | `/admin.html` | Permanent redirect to `/admin`. |
 | `/` | Redirect to `/admin`. |
 | `GET /sw.js` | Service worker (root scope). |

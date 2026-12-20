@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"lanpaper/config"
+	appmetrics "lanpaper/internal/metrics"
 )
 
 // Publish keys let an automation push media without the admin password. They
@@ -82,7 +83,9 @@ func PublishOrAdmin(allow func(*http.Request) bool, next http.HandlerFunc) http.
 		fingerprint, ok := config.MatchPublishKey(key)
 		switch {
 		case !ok:
+			appmetrics.AuthFailure("publish")
 			if n := recordEvent("publishfail", ipKey, authFailWindow); n >= authMaxFailures {
+				appmetrics.AuthLockout()
 				log.Printf("Security: %s locked out after %d failed publish-key attempts", ipKey, n)
 			} else {
 				log.Printf("Security: rejected an invalid publish key from %s (%s %s)", ipKey, r.Method, r.URL.Path)

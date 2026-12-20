@@ -91,7 +91,7 @@ jobs:
 
       - name: Vulnerability check
         if: matrix.go == 'stable'
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   frontend:
     runs-on: ubuntu-latest
@@ -117,6 +117,43 @@ jobs:
 
       - name: Unit tests
         run: node --test tests/*.test.cjs
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: stable
+
+      # One 30-second run per Fuzz target, discovered from the sources. The
+      # discovery fails the job when no target exists, so deleting the last
+      # fuzz test has to be a conscious edit rather than an accident.
+      - name: Run fuzzers
+        run: |
+          mapfile -t files < <(grep -rlE --include='*_test.go' '^func Fuzz' . | grep -v vendor | sort)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo 'No Fuzz* targets found' >&2
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            d=$(dirname "$f")
+            if [ "$d" = "." ]; then
+              pkg=lanpaper
+            else
+              pkg="lanpaper/${d#./}"
+            fi
+            while IFS= read -r fn; do
+              echo "== go test -fuzz=^${fn}\$ $pkg"
+              go test -run='^$' -fuzz="^${fn}\$" -fuzztime=30s "$pkg"
+            done < <(grep -E '^func Fuzz' "$f" | awk '{n=$2; sub(/\(.*/, "", n); print n}')
+          done
 
   e2e:
     runs-on: ubuntu-latest

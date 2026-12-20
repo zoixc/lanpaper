@@ -49,11 +49,16 @@ link, which is handy for digital frames, smart TVs, kiosks and other displays.
   responses, media revalidated with `304` instead of downloaded again, and
   about 60 KB of self-hosted WOFF2 fonts. Archived versions are moved, not
   copied, and per-link access counters live in memory only.
-- **Security:** a sign-in form with an HttpOnly session cookie (Basic Auth for scripts), a brute-force lockout, CSRF protection,
-  strict security headers, SSRF-safe downloads and rate limits. Publish keys
-  are stored as SHA-256 digests, share the login lockout budget and are never
-  written to `config.json`. A panicking handler is answered with a clean `500`
-  and logged with its stack, so one bad request cannot take the process down.
+- **Security:** a sign-in form with an HttpOnly session cookie (Basic Auth for scripts), optional TOTP two-factor sign-in, a brute-force
+  lockout that passwords and one-time codes share, CSRF protection,
+  strict security headers, an optional `ALLOWED_HOSTS` allowlist that closes
+  DNS rebinding against `local` links, SSRF-safe downloads and rate limits.
+  Publish keys are stored as SHA-256 digests, share the login lockout budget
+  and are never written to `config.json`. Destructive admin actions (delete,
+  rename, access-level change, token rotation, rollback, two-factor changes)
+  leave structured audit events with the client address. A panicking handler
+  is answered with a clean `500` and logged with its stack, so one bad
+  request cannot take the process down.
 - **Deployment:** a single static binary in a small non-root Docker image,
   with optional built-in TLS (`TLS_CERT_FILE` + `TLS_KEY_FILE`),
   HTTP/HTTPS/SOCKS5 proxy support for outbound downloads, health and readiness
@@ -67,10 +72,10 @@ link, which is handy for digital frames, smart TVs, kiosks and other displays.
 
 ```sh
 cp docker-compose-example.yml docker-compose.yml
-read -rsp 'New admin password: ' ADMIN_PASS; echo
-printf '%s' "$ADMIN_PASS" | docker run --rm -i ptabi/lanpaper:latest hash-password | \
+read -rsp 'New admin password: ' ADMIN_PASSWORD; echo
+printf '%s' "$ADMIN_PASSWORD" | docker run --rm -i ptabi/lanpaper:latest hash-password | \
   sed 's/^/ADMIN_PASSWORD_HASH=/' > .env
-unset ADMIN_PASS
+unset ADMIN_PASSWORD
 chmod 600 .env
 mkdir -p data && sudo chown 100:101 data   # the container runs as uid 100 / gid 101
 docker compose up -d
@@ -259,8 +264,7 @@ which have the highest priority.
 | --- | --- | --- |
 | `PORT` | `8080` | Listening port |
 | `ADMIN_USER` | unset | Required unless authentication is explicitly disabled. |
-| `ADMIN_PASSWORD_HASH` | unset | Preferred Argon2id administrator credential. Generate with `printf '%s' 'password' \| ./lanpaper hash-password`. Quote the resulting `$...` value in shells/Compose. |
-| `ADMIN_PASS` | unset | Deprecated plaintext migration fallback. Ignored when `ADMIN_PASSWORD_HASH` is set; planned for removal after one compatibility cycle. |
+| `ADMIN_PASSWORD_HASH` | unset | The Argon2id administrator credential. Generate with `printf '%s' 'password' \| ./lanpaper hash-password`. Quote the resulting `$...` value in shells/Compose. |
 | `DISABLE_AUTH` | `false` | Explicit opt-out for an external auth proxy. Dangerous if misused. |
 | `MAX_UPLOAD_MB` | `50` | Per file, 1–512 MiB |
 | `MAX_IMAGES` | `0` | `0` = unlimited. Otherwise the oldest non-pinned media is pruned. |
@@ -274,6 +278,7 @@ which have the highest priority.
 | `RATE_UPLOAD_PER_MIN` | `20` | Uploads and preview regenerations per client per minute (`0` disables) |
 | `RATE_BURST` | `10` | Extra requests allowed per window |
 | `CORS_ORIGINS` | unset | Comma-separated browser origins allowed to read public media; `*` allows any origin |
+| `ALLOWED_HOSTS` | unset | Comma-separated `Host` values the server answers (`example.com`, `example.com:8080`). Unset allows every host; set it to the public name to close DNS rebinding against `local` links. Invalid entries are dropped with a warning. |
 | `ALLOW_EMBED` | `false` | Lets other sites frame public media: drops `X-Frame-Options` and the CSP `sandbox` for `/{name}` only |
 | `PUBLISH_KEYS` | unset | Comma-separated API keys (16+ characters, max 32) that may create links and add media (`mode=append` or a new link), never replace an existing link's file. Environment only — never written to `config.json` |
 | `COMPRESSION_QUALITY` | `85` | JPEG/WebP quality, 1–100 |
@@ -286,7 +291,6 @@ which have the highest priority.
 | `METRICS_ENABLED` | `false` | Enables the authenticated `/metrics` Prometheus endpoint. |
 | `REMOTE_INSECURE_SKIP_VERIFY` | `false` | Skips downloaded-media TLS verification. Development only. |
 | `PROXY_INSECURE_SKIP_VERIFY` | `false` | Skips HTTPS-proxy TLS verification. Development only. |
-| `INSECURE_SKIP_VERIFY` | `false` | Deprecated alias that enables both unsafe settings. |
 
 A `.env` file in the working directory is loaded as well. Variables that are
 already set in the environment take precedence over it.
@@ -418,11 +422,11 @@ with request and response formats, is in [docs/API.md](docs/API.md).
 | `GET` | `/{name}` | The link's media, subject to its access level. `?v=N` picks an archived version, `?i=N` a playlist item, and `.jpg`/`/latest` suffixes are aliases |
 
 ```sh
-curl -u admin:"$ADMIN_PASS" -F linkName=bedroom -F file=@photo.jpg http://localhost:8080/api/upload
-curl -u admin:"$ADMIN_PASS" -X PATCH -H 'Content-Type: application/json' \
+curl -u admin:"$ADMIN_PASSWORD" -F linkName=bedroom -F file=@photo.jpg http://localhost:8080/api/upload
+curl -u admin:"$ADMIN_PASSWORD" -X PATCH -H 'Content-Type: application/json' \
   -d '{"accessLevel":"token"}' http://localhost:8080/api/link/bedroom
-curl -u admin:"$ADMIN_PASS" http://localhost:8080/api/link/bedroom/history
-curl -u admin:"$ADMIN_PASS" -X POST -H 'Content-Type: application/json' \
+curl -u admin:"$ADMIN_PASSWORD" http://localhost:8080/api/link/bedroom/history
+curl -u admin:"$ADMIN_PASSWORD" -X POST -H 'Content-Type: application/json' \
   -d '{"version":2}' http://localhost:8080/api/link/bedroom/rollback
 curl -H "X-Api-Key: $PUBLISH_KEY" -F linkName=frame -F autoCreate=1 -F file=@photo.jpg \
   http://localhost:8080/api/upload
@@ -437,8 +441,9 @@ backups, and a pre-launch checklist.
 
 The short version: terminate TLS at a reverse proxy and set `TRUSTED_PROXY` to
 the address it reaches Lanpaper from (a list, if there is more than one hop),
-keep `data/` on a volume that is actually backed up, use a long
-random `ADMIN_PASS`, set `HISTORY_MAX_MB` to what the volume can spare, and
+keep `data/` on a volume that is actually backed up (`lanpaper backup`
+snapshots the database online without stopping the server), use a long
+random admin password, set `HISTORY_MAX_MB` to what the volume can spare, and
 read every `Warning:` the process prints at startup.
 
 Two properties worth knowing before sizing a host:
@@ -451,7 +456,9 @@ Two properties worth knowing before sizing a host:
   all devices” durably revokes every browser session. Scripts can still send
   the admin password as HTTP Basic Auth on each API request. Either way, TLS in front
   (or `TLS_CERT_FILE`/`TLS_KEY_FILE`) keeps the password private. Failed logins
-  are counted per client and locked out for a while.
+  are counted per client and locked out for a while. An optional second factor
+  (TOTP, enabled in Settings → Account) applies to the sign-in form; wrong
+  codes share the same lockout budget as wrong passwords.
 - **Image work is bounded.** One image may hold 36 M pixels and at most 48 M
   decoded pixels may be in flight, so a burst of uploads queues instead of
   growing the process without limit. A 36 M pixel upload peaks at about 174 MB
@@ -531,6 +538,7 @@ go test -race ./...
 go mod verify
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 node --test tests/*.test.cjs # API surface, UI contracts and i18n parity
+go test -run='^$' -fuzz=FuzzRouteSelectors -fuzztime=30s ./handlers # or any Fuzz* target; CI runs them all
 docker build -t lanpaper .
 ```
 

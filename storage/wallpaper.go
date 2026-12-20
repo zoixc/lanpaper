@@ -106,6 +106,12 @@ const dataFile = "data/wallpapers.json"
 // databaseFile holds the live metadata since the SQLite backend was introduced.
 const databaseFile = "data/wallpapers.db"
 
+// DatabasePath resolves the metadata database under a working-directory root,
+// the same layout the server uses relative to its process directory.
+func DatabasePath(root string) string {
+	return filepath.Join(root, databaseFile)
+}
+
 // Global is the application-wide wallpaper store.
 var Global = &Store{wallpapers: make(map[string]*Wallpaper)}
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"lanpaper/config"
+	"lanpaper/internal/observability"
+	"lanpaper/middleware"
 	"lanpaper/storage"
 )
 
@@ -138,6 +141,9 @@ func (s *LibraryService) RollbackLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("Rolled back %s to version %d (%s)", name, req.Version, entry.Ext)
+	// Audit trail: a rollback changes what every saved URL serves.
+	observability.Event(slog.LevelInfo, "history_rollback", "link version rolled back",
+		"link", name, "version", req.Version, "client", middleware.ClientIP(r))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(toResponse(updated))
 }

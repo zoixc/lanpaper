@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"lanpaper/config"
 
@@ -24,24 +23,6 @@ const (
 	argonThreads = 2
 	argonKeyLen  = 32
 )
-
-// dummyPasswordHash is computed on first use, not at package init: it costs
-// argonMemory (64 MiB) of heap, and only the plaintext-migration mode needs it.
-// A process that uses a configured hash never allocates it.
-var (
-	dummyOnce         sync.Once
-	dummyPasswordHash string
-)
-
-// dummyHash returns a fixed Argon2id hash used to keep timing equal when no
-// real hash is configured. Its fixed salt is intentional: it authenticates
-// nobody.
-func dummyHash() string {
-	dummyOnce.Do(func() {
-		dummyPasswordHash = encodePasswordHash("invalid-password", []byte("lanpaper-dummy!!"))
-	})
-	return dummyPasswordHash
-}
 
 func GeneratePasswordHash(password string) (string, error) {
 	if password == "" {
@@ -104,21 +85,14 @@ func verifyPasswordHash(password, encoded string) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
+// configuredPasswordOK verifies against the Argon2id hash. An empty hash
+// (credentials not configured) never matches: admin routes answer 503 before
+// they get here, and a verify against "" fails closed regardless.
 func configuredPasswordOK(password string) bool {
-	if configHash := config.Current.AdminPasswordHash; configHash != "" {
-		return verifyPasswordHash(password, configHash)
-	}
-	// Plaintext migration mode still performs a full Argon2id calculation, so
-	// timing does not disclose which credential storage mode is configured.
-	_ = verifyPasswordHash(password, dummyHash())
-	return secureCompare(password, config.Current.AdminPass)
+	return verifyPasswordHash(password, config.Current.AdminPasswordHash)
 }
 
 func credentialFingerprint() string {
-	material := config.Current.AdminPasswordHash
-	if material == "" {
-		material = config.Current.AdminPass
-	}
-	sum := sha256.Sum256([]byte(material))
+	sum := sha256.Sum256([]byte(config.Current.AdminPasswordHash))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

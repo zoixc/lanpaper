@@ -12,15 +12,18 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"lanpaper/config"
 	appmetrics "lanpaper/internal/metrics"
+	"lanpaper/internal/observability"
 	"lanpaper/storage"
 )
 
@@ -39,6 +42,13 @@ const (
 	maxSessions       = 1000
 	maxLoginBody      = 4 << 10
 )
+
+// hostSessionCookieName is the __Host- form used over HTTPS: the prefix pins
+// the cookie to this exact host with Path=/ and no Domain, so a sibling
+// service on the same machine cannot shadow it. Plain HTTP cannot carry the
+// prefix (it requires Secure), which is why the legacy name stays and is
+// still accepted on HTTPS until existing sessions expire.
+const hostSessionCookieName = "__Host-" + sessionCookieName
 
 // sessionDBPath and legacySessionsPath are variables so tests can point them at
 // a temporary directory. sessionDB is opened by LoadSessions and used for every
@@ -336,13 +346,52 @@ func pruneExpiredSessions(now time.Time) error {
 	return persistSessions(now)
 }
 
+// sessionCookieNames lists the cookie names a request may carry, most
+// preferred first. HTTPS requests also read the pre-__Host- name so a session
+// issued before the upgrade keeps working; plain HTTP keeps the single legacy
+// name because the __Host- prefix requires the Secure attribute.
+func sessionCookieNames(r *http.Request) []string {
+	if IsHTTPS(r) {
+		return []string{hostSessionCookieName, sessionCookieName}
+	}
+	return []string{sessionCookieName}
+}
+
+// sessionCookieValue returns the first session cookie value the request
+// carries under any accepted name.
+func sessionCookieValue(r *http.Request) (string, bool) {
+	for _, name := range sessionCookieNames(r) {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			return c.Value, true
+		}
+	}
+	return "", false
+}
+
+// clearSessionCookies expires every accepted cookie name, so signing out on
+// HTTPS clears both the __Host- cookie and any legacy one left from before
+// the upgrade.
+func clearSessionCookies(w http.ResponseWriter, r *http.Request) {
+	for _, name := range sessionCookieNames(r) {
+		http.SetCookie(w, &http.Cookie{
+			Name:     name,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   IsHTTPS(r),
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+}
+
 // sessionValid reports whether the request carries a live session cookie.
 func sessionValid(r *http.Request, now time.Time) bool {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || len(c.Value) == 0 || len(c.Value) > 128 {
+	value, ok := sessionCookieValue(r)
+	if !ok || len(value) > 128 {
 		return false
 	}
-	digest := tokenDigest(c.Value)
+	digest := tokenDigest(value)
 	sessionStore.Lock()
 	defer sessionStore.Unlock()
 	record, ok := sessionStore.expiry[digest]
@@ -361,11 +410,11 @@ func sessionValid(r *http.Request, now time.Time) bool {
 // caller can report failure and the user can retry instead of receiving a
 // false-success response whose revoked session returns after a restart.
 func revokeSession(r *http.Request) error {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil {
+	value, ok := sessionCookieValue(r)
+	if !ok {
 		return nil // signing out without a session is idempotent
 	}
-	digest := tokenDigest(c.Value)
+	digest := tokenDigest(value)
 	sessionStore.Lock()
 	defer sessionStore.Unlock()
 	record, exists := sessionStore.expiry[digest]
@@ -411,7 +460,7 @@ func IsHTTPS(r *http.Request) bool {
 
 func sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     sessionCookieNames(r)[0],
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -434,7 +483,7 @@ func AdminPage(admin, login http.HandlerFunc) http.HandlerFunc {
 			admin(w, r)
 			return
 		}
-		if config.Current.AdminUser == "" || (config.Current.AdminPasswordHash == "" && config.Current.AdminPass == "") {
+		if config.Current.AdminUser == "" || config.Current.AdminPasswordHash == "" {
 			http.Error(w, "Admin credentials not configured", http.StatusServiceUnavailable)
 			return
 		}
@@ -457,7 +506,7 @@ func HandleSession(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Could not sign out; try again", http.StatusInternalServerError)
 			return
 		}
-		http.SetCookie(w, sessionCookie(r, "", -1))
+		clearSessionCookies(w, r)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -476,8 +525,8 @@ type SessionInfo struct {
 func listSessions(r *http.Request, now time.Time) []SessionInfo {
 	var current [sha256.Size]byte
 	hasCurrent := false
-	if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
-		current = tokenDigest(cookie.Value)
+	if value, ok := sessionCookieValue(r); ok {
+		current = tokenDigest(value)
 		hasCurrent = true
 	}
 	sessionStore.Lock()
@@ -511,7 +560,7 @@ func HandleSessions(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Could not sign out all sessions; try again", http.StatusInternalServerError)
 			return
 		}
-		http.SetCookie(w, sessionCookie(r, "", -1))
+		clearSessionCookies(w, r)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.Header().Set("Allow", "GET, DELETE")
@@ -520,13 +569,16 @@ func HandleSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleSessionLogin(w http.ResponseWriter, r *http.Request) {
-	if config.Current.DisableAuth || config.Current.AdminUser == "" || (config.Current.AdminPasswordHash == "" && config.Current.AdminPass == "") {
+	if config.Current.DisableAuth || config.Current.AdminUser == "" || config.Current.AdminPasswordHash == "" {
 		http.Error(w, "Login is not available", http.StatusServiceUnavailable)
 		return
 	}
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		// TOTP is the six-digit second factor; empty while the account has
+		// none enrolled, in which case it is ignored.
+		TOTP string `json:"totp"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLoginBody)).Decode(&body); err != nil {
 		http.Error(w, "Invalid request", http.StatusBadRequest)
@@ -537,6 +589,40 @@ func handleSessionLogin(w http.ResponseWriter, r *http.Request) {
 		writeTooManyRequests(w, retry, "Too many failed login attempts")
 		return
 	case authOK:
+		// Second factor, when enrolled: the password alone no longer opens
+		// a session. A missing or wrong code shares the login brute-force
+		// budget and is logged exactly like a wrong password.
+		secret, enabled, totpErr := loadTOTPState()
+		if totpErr != nil {
+			log.Printf("Session: two-factor state unavailable: %v", totpErr)
+			http.Error(w, "Could not sign in", http.StatusInternalServerError)
+			return
+		}
+		if enabled {
+			code := strings.TrimSpace(body.TOTP)
+			if code == "" {
+				w.Header().Set("X-Error-Code", "totp_required")
+				http.Error(w, "Two-factor code required", http.StatusUnauthorized)
+				return
+			}
+			key := rateKey(r)
+			if locked, retry := budgetExhausted("authfail", key, authMaxFailures, authFailWindow); locked {
+				writeTooManyRequests(w, retry, "Too many failed login attempts")
+				return
+			}
+			if !VerifyTOTPCode(secret, code, time.Now()) {
+				appmetrics.AuthFailure("totp")
+				if n := recordEvent("authfail", key, authFailWindow); n >= authMaxFailures {
+					appmetrics.AuthLockout()
+					observability.Event(slog.LevelWarn, "auth_lockout", "client locked out after failed login attempts", "client", key, "failures", n)
+				} else {
+					observability.Event(slog.LevelWarn, "auth_failure", "two-factor code rejected", "client", key, "stage", "totp")
+				}
+				w.Header().Set("X-Error-Code", "totp_invalid")
+				http.Error(w, "Invalid two-factor code", http.StatusUnauthorized)
+				return
+			}
+		}
 	case authBusy:
 		writeAuthBusy(w)
 		return

@@ -418,6 +418,28 @@
             <div class="section">
                 <div class="section__head"><span class="section__title" data-i18n="settings_account">Аккаунт</span></div>
                 <p class="field-hint" id="sessionSummary" role="status" data-i18n="sessions_loading">Загружаем сеансы…</p>
+                <div class="stack stack--tight" id="totpBlock">
+                    <p class="field-hint" id="totpStatus" role="status" data-i18n="totp_loading">Проверяем двухфакторную защиту…</p>
+                    <div id="totpEnroll" hidden>
+                        <p class="field-hint" data-i18n="totp_hint">Введите код из приложения аутентификации.</p>
+                        <div id="totpSecretRow">
+                            <label class="field-label" for="totpSecret" data-i18n="totp_secret_label">Секретный ключ</label>
+                            <div class="field field--plain">
+                                <input id="totpSecret" type="text" readonly autocomplete="off" spellcheck="false">
+                            </div>
+                        </div>
+                        <label class="field-label" for="totpCode" data-i18n="totp_code_label">Код подтверждения</label>
+                        <div class="field field--plain">
+                            <input id="totpCode" type="text" inputmode="numeric" autocomplete="one-time-code"
+                                   maxlength="8" autocapitalize="off" spellcheck="false">
+                        </div>
+                        <p class="field-hint" id="totpError" role="alert" hidden></p>
+                    </div>
+                    <button class="menu__item" type="button" id="totpToggleBtn" hidden>
+                        <svg data-icon="lock"></svg><span id="totpToggleLabel" data-i18n="totp_enable">Включить двухфакторную защиту</span></button>
+                    <button class="menu__item" type="button" id="totpConfirmBtn" hidden>
+                        <svg data-icon="check"></svg><span id="totpConfirmLabel" data-i18n="totp_confirm">Подтвердить</span></button>
+                </div>
                 <div class="stack stack--tight">
                     <button class="menu__item" type="button" data-act="signout" id="signOutBtn">
                         <svg data-icon="logout"></svg><span data-i18n="sign_out">Выйти</span></button>

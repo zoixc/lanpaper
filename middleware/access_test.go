@@ -102,9 +102,13 @@ func TestAuthorizeLinkAccessToken(t *testing.T) {
 }
 
 func TestAuthorizeLinkAccessAuth(t *testing.T) {
+	hash, err := GeneratePasswordHash("s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
 	config.Current.DisableAuth = false
 	config.Current.AdminUser = "admin"
-	config.Current.AdminPass = "s3cret"
+	config.Current.AdminPasswordHash = hash
 	wp := &storage.Wallpaper{AccessLevel: config.AccessAuth}
 
 	t.Run("no credentials", func(t *testing.T) {

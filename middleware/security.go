@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"lanpaper/config"
+	appmetrics "lanpaper/internal/metrics"
 )
 
 // staticSecurityHeaders are headers that don't change per-request.
@@ -260,6 +261,35 @@ func setHSTS(h http.Header, r *http.Request) {
 	}
 }
 
+// hostAllowed reports whether the request may be answered under its Host
+// header: either the name is on the ALLOWED_HOSTS list, or — from a trusted
+// reverse proxy — the forwarded one is. With the list unset every host is
+// accepted, which is the behaviour of earlier releases. The check closes DNS
+// rebinding: a page served from an attacker-controlled name that resolves to
+// this server would otherwise read `local` links using the victim's own
+// address, because GET requests carry no CSRF decision.
+func hostAllowed(r *http.Request) bool {
+	if config.HostAllowed(r.Host) {
+		return true
+	}
+	if config.IsTrustedProxy(r.RemoteAddr) {
+		if forwarded := rightmostHeader(r.Header.Get("X-Forwarded-Host")); forwarded != "" && config.HostAllowed(forwarded) {
+			return true
+		}
+	}
+	return false
+}
+
+// rejectUnknownHost answers a request whose Host is not on the allowlist.
+// The log line carries the same values as a CSRF rejection, because the usual
+// cause is the same: a reverse proxy whose Host rewriting needs attention.
+func rejectUnknownHost(w http.ResponseWriter, r *http.Request) {
+	appmetrics.UnknownHostRejection()
+	log.Printf("Security: rejected request for unknown host %q (X-Forwarded-Host=%q trustPeer=%v RemoteAddr=%s): add the name to ALLOWED_HOSTS (comma-separated hosts or host:port entries)",
+		r.Host, r.Header.Get("X-Forwarded-Host"), config.IsTrustedProxy(r.RemoteAddr), r.RemoteAddr)
+	http.Error(w, "Unknown host", http.StatusBadRequest)
+}
+
 // WithSecurity attaches security headers and rejects cross-site
 // state-changing requests (CSRF defence).
 func WithSecurity(next http.HandlerFunc) http.HandlerFunc {
@@ -271,6 +301,11 @@ func WithSecurity(next http.HandlerFunc) http.HandlerFunc {
 		setHSTS(h, r)
 		h.Set("Cache-Control", "no-store")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
+
+		if !hostAllowed(r) {
+			rejectUnknownHost(w, r)
+			return
+		}
 
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -318,6 +353,10 @@ func WithPublicSecurity(next http.HandlerFunc) http.HandlerFunc {
 		h.Set("Cross-Origin-Resource-Policy", "cross-origin")
 		h.Set("Cache-Control", "no-store")
 		applyCORS(h, r)
+		if !hostAllowed(r) {
+			rejectUnknownHost(w, r)
+			return
+		}
 		next(w, r)
 	}
 }

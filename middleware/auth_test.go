@@ -6,11 +6,30 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 
 	"lanpaper/config"
 	"lanpaper/storage"
 )
+
+// testHashes caches one Argon2id hash per password. Several tests share the
+// same credentials, and hashing 64 MiB for every call would make the suite
+// needlessly slow.
+var testHashes sync.Map
+
+func mustTestHash(t *testing.T, password string) string {
+	t.Helper()
+	if cached, ok := testHashes.Load(password); ok {
+		return cached.(string)
+	}
+	hash, err := GeneratePasswordHash(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, _ := testHashes.LoadOrStore(password, hash)
+	return actual.(string)
+}
 
 func resetLimiter(t *testing.T) {
 	t.Helper()
@@ -27,7 +46,7 @@ func withAdminCredentials(t *testing.T) {
 	t.Cleanup(func() { config.Current = saved })
 	config.Current.DisableAuth = false
 	config.Current.AdminUser = "admin"
-	config.Current.AdminPass = "correct horse"
+	config.Current.AdminPasswordHash = mustTestHash(t, "correct horse")
 }
 
 func adminRequest(remote, user, pass string) *http.Request {

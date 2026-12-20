@@ -30,3 +30,11 @@ updates:
     groups:
       css-tools:
         patterns: [ "*" ]
+
+  - package-ecosystem: npm
+    directory: /tests/e2e
+    schedule:
+      interval: weekly
+    groups:
+      e2e-tools:
+        patterns: [ "*" ]

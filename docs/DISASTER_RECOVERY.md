@@ -31,8 +31,9 @@ Also preserve outside the data backup, in a secret manager:
 - non-secret configuration and reverse-proxy configuration.
 
 A panel link-list export is not a backup: it contains neither media nor all
-operational state. Do not back up only the database file: copy `wallpapers.db`
-together with its `-wal` and `-shm` sidecars, or use a stopped backup.
+operational state. Do not back up only the database file by hand: copy
+`wallpapers.db` together with its `-wal` and `-shm` sidecars, use
+`lanpaper backup` (it folds the WAL into one file), or use a stopped backup.
 
 ## Create and verify a backup
 
@@ -50,7 +51,19 @@ curl -fsS http://127.0.0.1:8080/health/ready
 
 For near-zero downtime, use an atomic filesystem/volume snapshot and archive
 the snapshot, not the changing live directory. Merely tarring a busy volume is
-not equivalent. Encrypt off-host backups and test that retention cannot be
+not equivalent.
+
+The metadata database alone can also be snapshotted **while the server runs**:
+
+```sh
+./lanpaper backup -root /srv/lanpaper /backups/wallpapers-$(date -u +%Y%m%dT%H%M%SZ).db
+```
+
+`VACUUM INTO` produces one self-contained file at a single commit (no
+`-wal`/`-shm` sidecars to collect), written mode `0600`; the destination must
+not already exist. It covers `data/wallpapers.db` only — pair it with a copy
+of the media tree, or use the stopped backup above for the complete state.
+Encrypt off-host backups and test that retention cannot be
 modified with the application's credentials.
 
 ## Restore drill and real restore
