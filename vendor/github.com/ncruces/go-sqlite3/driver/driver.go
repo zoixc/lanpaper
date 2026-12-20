@@ -78,7 +78,7 @@
 //
 //	sql.Open("sqlite3", "file:demo.db?_pragma=busy_timeout(10000)")
 //
-// If no PRAGMAs are specified, a busy timeout of 1 minute is set.
+// A default busy timeout of 1 minute is set before any PRAGMAs are executed.
 //
 // Order matters:
 // encryption keys, busy timeout and locking mode should be the first PRAGMAs set,
@@ -232,7 +232,7 @@ func (n *connector) Connect(ctx context.Context) (ret driver.Conn, err error) {
 		tmWrite: n.tmWrite,
 	}
 
-	c.Conn, err = sqlite3.OpenContext(ctx, n.name)
+	c.Conn, err = sqlite3.OpenContext(util.DriverCtx{Context: ctx}, n.name)
 	if err != nil {
 		return nil, err
 	}
@@ -246,12 +246,6 @@ func (n *connector) Connect(ctx context.Context) (ret driver.Conn, err error) {
 		defer c.Conn.SetInterrupt(old)
 	}
 
-	if !n.pragmas {
-		err = c.Conn.BusyTimeout(time.Minute)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if n.init != nil {
 		err = n.init(c.Conn)
 		if err != nil {
@@ -325,16 +319,38 @@ type conn struct {
 	tmRead  sqlite3.TimeFormat
 	tmWrite sqlite3.TimeFormat
 	qryOnly bool
+	abort   bool
+	inTx    bool
+	bad     bool
 }
 
 var (
 	// Ensure these interfaces are implemented:
-	_ Conn                 = &conn{}
-	_ driver.ExecerContext = &conn{}
+	_ Conn                   = &conn{}
+	_ driver.Validator       = &conn{}
+	_ driver.SessionResetter = &conn{}
+	_ driver.ExecerContext   = &conn{}
 )
 
 func (c *conn) Raw() *sqlite3.Conn {
 	return c.Conn
+}
+
+func (c *conn) IsValid() bool {
+	return !c.bad && !connBad(c.Conn)
+}
+
+func (c *conn) ResetSession(ctx context.Context) error {
+	if c.IsValid() {
+		return nil
+	}
+	return driver.ErrBadConn
+}
+
+func (c *conn) checkAbort() {
+	if c.inTx && c.Conn.GetAutocommit() {
+		c.abort = true
+	}
 }
 
 // Deprecated: use BeginTx instead.
@@ -362,7 +378,7 @@ func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 	txBegin := `BEGIN ` + txLock
 	if opts.ReadOnly && !c.qryOnly {
 		txBegin += ` ; PRAGMA query_only=on`
-		c.txReset = `; PRAGMA query_only=off`
+		c.txReset = `PRAGMA query_only=off ; `
 	}
 
 	if old := c.Conn.SetInterrupt(ctx); old != ctx {
@@ -371,13 +387,21 @@ func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 
 	err := c.Conn.Exec(txBegin)
 	if err != nil {
+		if !c.Conn.GetAutocommit() {
+			c.Rollback()
+		}
 		return nil, err
 	}
+	c.inTx = true
 	return c, nil
 }
 
 func (c *conn) Commit() error {
-	err := c.Conn.Exec(`COMMIT` + c.txReset)
+	if connBad(c.Conn) {
+		return driver.ErrBadConn
+	}
+	c.abort, c.inTx = false, false
+	err := c.Conn.Exec(c.txReset + `COMMIT`)
 	if err != nil && !c.Conn.GetAutocommit() {
 		c.Rollback()
 	}
@@ -385,12 +409,26 @@ func (c *conn) Commit() error {
 }
 
 func (c *conn) Rollback() error {
+	if connBad(c.Conn) {
+		return driver.ErrBadConn
+	}
 	// ROLLBACK even if interrupted.
 	ctx := context.Background()
 	if old := c.Conn.SetInterrupt(ctx); old != ctx {
 		defer c.Conn.SetInterrupt(old)
 	}
-	return c.Conn.Exec(`ROLLBACK` + c.txReset)
+	txRollback := c.txReset
+	c.inTx, c.abort = false, false
+	if !c.Conn.GetAutocommit() {
+		txRollback += `ROLLBACK`
+	} else if txRollback == `` {
+		return nil
+	}
+	err := c.Conn.Exec(txRollback)
+	if err != nil {
+		c.bad = true
+	}
+	return err
 }
 
 func (c *conn) Prepare(query string) (driver.Stmt, error) {
@@ -399,25 +437,32 @@ func (c *conn) Prepare(query string) (driver.Stmt, error) {
 }
 
 func (c *conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if c.abort {
+		return nil, sqlite3.ABORT_ROLLBACK
+	}
 	if old := c.Conn.SetInterrupt(ctx); old != ctx {
 		defer c.Conn.SetInterrupt(old)
 	}
 
 	s, tail, err := c.Conn.Prepare(query)
 	if err != nil {
+		c.checkAbort()
 		return nil, err
 	}
 	if notWhitespace(tail) {
 		s.Close()
 		return nil, errutil.TailErr
 	}
-	return &stmt{Stmt: s, tmRead: c.tmRead, tmWrite: c.tmWrite, inputs: -2}, nil
+	return &stmt{Stmt: s, conn: c, tmRead: c.tmRead, tmWrite: c.tmWrite, inputs: -2}, nil
 }
 
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	if len(args) != 0 {
+	if len(args) > 0 {
 		// Slow path.
 		return nil, driver.ErrSkip
+	}
+	if c.abort {
+		return nil, sqlite3.ABORT_ROLLBACK
 	}
 
 	if savept, ok := ctx.(*saveptCtx); ok {
@@ -433,6 +478,7 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []driver.Name
 
 	err := c.Conn.Exec(query)
 	if err != nil {
+		c.checkAbort()
 		return nil, err
 	}
 
@@ -446,6 +492,7 @@ func (c *conn) CheckNamedValue(arg *driver.NamedValue) error {
 }
 
 type stmt struct {
+	*conn
 	*sqlite3.Stmt
 	tmWrite sqlite3.TimeFormat
 	tmRead  sqlite3.TimeFormat
@@ -458,6 +505,13 @@ var (
 	_ driver.StmtQueryContext  = &stmt{}
 	_ driver.NamedValueChecker = &stmt{}
 )
+
+func (s *stmt) Close() error {
+	if connBad(s.Stmt.Conn()) {
+		return driver.ErrBadConn
+	}
+	return s.Stmt.Close()
+}
 
 func (s *stmt) NumInput() int {
 	if s.inputs >= -1 {
@@ -487,6 +541,9 @@ func (s *stmt) Query(args []driver.Value) (driver.Rows, error) {
 }
 
 func (s *stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	if s.abort {
+		return nil, sqlite3.ABORT_ROLLBACK
+	}
 	err := s.setupBindings(args)
 	if err != nil {
 		return nil, err
@@ -502,6 +559,7 @@ func (s *stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (drive
 		s.Stmt.Exec(),
 		s.Stmt.ClearBindings())
 	if err != nil {
+		s.checkAbort()
 		return nil, err
 	}
 
@@ -509,6 +567,9 @@ func (s *stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (drive
 }
 
 func (s *stmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	if s.abort {
+		return nil, sqlite3.ABORT_ROLLBACK
+	}
 	err := s.setupBindings(args)
 	if err != nil {
 		return nil, err
@@ -667,9 +728,16 @@ var (
 )
 
 func (r *rows) Close() error {
-	return errors.Join(
+	if connBad(r.Stmt.Conn()) {
+		return driver.ErrBadConn
+	}
+	err := errors.Join(
 		r.Stmt.Reset(),
 		r.Stmt.ClearBindings())
+	if err != nil {
+		r.checkAbort()
+	}
+	return err
 }
 
 func (r *rows) Columns() []string {
@@ -847,3 +915,6 @@ func (r *rows) convert(i int, val driver.Value) driver.Value {
 	}
 	return val
 }
+
+//go:linkname connBad github.com/ncruces/go-sqlite3.connBad
+func connBad(*sqlite3.Conn) bool
